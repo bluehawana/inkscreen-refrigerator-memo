@@ -80,6 +80,9 @@ static bool StartWifi() {
         !ReadWifi("wifi", wanted, sizeof wanted, pass, sizeof pass)) { ESP_LOGE(TAG, "no stored wifi"); return false; }
     memcpy(cfg.sta.ssid, wanted, sizeof cfg.sta.ssid);
     memcpy(cfg.sta.password, pass, sizeof cfg.sta.password);
+    cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
+    cfg.sta.pmf_cfg.capable = true;
+    cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     InitWifi();
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));

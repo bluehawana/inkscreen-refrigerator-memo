@@ -1,6 +1,6 @@
 // Wi-Fi setup: the display opens its own password-protected network with a one-page form.
 extern const uint8_t setup_png[] asm("_binary_setup_bin_start");
-static char options[4096];
+static char options[4096], notice[400];
 static volatile bool saved = false;
 
 static void AddEscaped(char* out, size_t cap, const char* s) {
@@ -15,10 +15,13 @@ static esp_err_t GetForm(httpd_req_t* r) {
     httpd_resp_set_type(r, "text/html; charset=utf-8");
     httpd_resp_sendstr_chunk(r, "<!doctype html><meta name=viewport content='width=device-width'><title>Fridge display</title>"
         "<style>body{font:18px system-ui;max-width:26em;margin:2em auto;padding:0 1em}input,select,button{font:inherit;width:100%;padding:.6em;margin:.3em 0 1.2em;box-sizing:border-box}</style>"
-        "<h2>Fridge display Wi-Fi</h2><form method=post action=/save><label>Network<select name=s>");
+        "<h2>Fridge display Wi-Fi</h2>");
+    if (notice[0]) httpd_resp_sendstr_chunk(r, notice);
+    httpd_resp_sendstr_chunk(r, "<form method=post action=/save><label>Your home Wi-Fi<select name=s onchange=\"h.hidden=this.value!='?hidden'\">");
     if (options[0]) httpd_resp_sendstr_chunk(r, options);
-    httpd_resp_sendstr_chunk(r, "</select></label><label>Or type its name<input name=t maxlength=32 autocapitalize=none autocorrect=off></label>"
-        "<label>Password<input name=p type=password maxlength=63></label><button>Connect</button></form>");
+    httpd_resp_sendstr_chunk(r, "<option value='?hidden'>Hidden network...</option></select></label>"
+        "<label id=h hidden>Exact network name<input name=t maxlength=32 autocapitalize=none autocorrect=off></label>"
+        "<label>Wi-Fi password<input name=p type=password maxlength=63></label><button>Connect</button></form>");
     return httpd_resp_sendstr_chunk(r, nullptr);
 }
 
@@ -45,7 +48,7 @@ static esp_err_t PostSave(httpd_req_t* r) {
         got += n;
     }
     Field(body, 's', ssid, sizeof ssid); Field(body, 't', typed, sizeof typed); Field(body, 'p', pass, sizeof pass);
-    const char* name = typed[0] ? typed : ssid;
+    const char* name = strcmp(ssid, "?hidden") ? ssid : typed;
     nvs_handle_t h;
     esp_err_t err = name[0] ? nvs_open("fridge", NVS_READWRITE, &h) : ESP_ERR_INVALID_ARG;
     if (err == ESP_OK) {
@@ -89,6 +92,10 @@ static void Setup() {
         for (int j = 0; j < i; ++j) dup |= !strcmp(s, reinterpret_cast<const char*>(found[j].ssid));
         if (dup || strlen(options) > sizeof options - 300) continue;
         strcat(options, "<option>"); AddEscaped(options, sizeof options - 12, s); strcat(options, "</option>");
+    }
+    if (wanted[0]) {
+        strcpy(notice, "<p><b>Could not connect to &ldquo;"); AddEscaped(notice, sizeof notice - 90, wanted);
+        strcat(notice, seen ? "&rdquo;. Check the password.</b>" : "&rdquo;. No 2.4 GHz network with that name is in range.</b>");
     }
     ESP_LOGI(TAG, "scan %s: %d networks, stored network visible: %d", esp_err_to_name(scan), n, seen);
     httpd_handle_t srv = nullptr;
