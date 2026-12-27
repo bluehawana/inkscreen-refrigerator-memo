@@ -60,14 +60,39 @@ export function weatherScreen(w, env, i, n) {
 }
 export function newsScreen(items, env, i, n) {
   const c = frame('Local news', env, i, n);
+  c.items = []; // rows the display highlights while choosing a story
   if (!items.length) { c.text('News unavailable', W / 2, 160, 'b28', { align: 'center' }); return c; }
+  if (!(env.battery <= 20)) c.text('Round button: read', 76, 293, 'r16');
   let y = 62;
   for (const [k, it] of items.slice(0, 4).entries()) {
-    const lines = c.wrap(it, k ? 'r20' : 'b22', W - 24, 2), lh = k ? 23 : 26;
+    const f = k ? 'r20' : 'b22', lines = c.wrap(it.title, f, W - 24, 2), lh = k ? 23 : 26;
     if (y + (lines.length - 1) * lh > 272) break;
     if (k) c.rect(12, y - 24, W - 24, 1);
-    lines.forEach((l, q) => c.text(l, 12, y + q * lh, k ? 'r20' : 'b22'));
+    lines.forEach((l, q) => c.text(l, 12, y + q * lh, f));
+    c.items.push([y - (k ? 22 : 24), y + (lines.length - 1) * lh + 8, it.id]);
     y += lines.length * lh + 11;
   }
   return c;
+}
+export function storyPages(title, paragraphs, max = 10) {
+  const m = new Canvas(), rows = m.wrap(title, 'b22', W - 24, 5).map((t) => ({ t, f: 'b22', h: 26 }));
+  rows.push({ h: 8 });
+  for (const p of paragraphs) { for (const t of m.wrap(p, 'r20', W - 24, Infinity)) rows.push({ t, f: 'r20', h: 24 }); rows.push({ h: 9 }); }
+  const pages = [[]]; let y = 0;
+  for (const r of rows) {
+    if (y + r.h > 230) { if (!r.t) continue; pages.push([]); y = 0; }
+    if (!r.t && y === 0) continue;
+    pages.at(-1).push({ ...r, y }); y += r.h;
+  }
+  while (pages.length > 1 && !pages.at(-1).some((r) => r.t)) pages.pop();
+  const cut = pages.length > max; pages.length = Math.min(pages.length, max);
+  return pages.map((rs, k) => {
+    const c = new Canvas();
+    c.rect(0, 0, W, 36); c.text('Local news', 12, 26, 'b22', { black: false });
+    c.text(`${k + 1} / ${pages.length}`, W - 12, 25, 'r20', { black: false, align: 'right' });
+    for (const r of rs) if (r.t) c.text(r.t, 12, 62 + r.y, r.f);
+    c.text(cut && k === max - 1 ? 'Continues on svt.se' : pages.length > 1 ? 'Side buttons: turn page' : '', 12, 293, 'r16');
+    c.text('Round: back', W - 12, 293, 'r16', { align: 'right' });
+    return c;
+  });
 }

@@ -32,6 +32,16 @@ static constexpr gpio_num_t kButtons[] = {kOk, kUp, kDown};
 static constexpr int kMaxPages = 6;
 static uint8_t frame[ZECTRIX_EPD_1BPP_FRAME_BYTES];  // the page being received or drawn
 static uint8_t* pages[kMaxPages];                    // last good copy of every page
+// Stories on the news page: which rows to highlight while choosing, and what to ask for.
+struct Item { int top, bottom; char id[12]; };
+static Item items[6];
+static int item_count, item_page = -1;
+static char items_header[200];
+static constexpr int kStoryPages = 10;
+static uint8_t* story;
+static int story_pages;
+static uint8_t* rx = frame;  // where the current download goes
+static int rx_size = sizeof frame;
 static int frame_len, screens = 3, sleep_s = 900, page = 0;
 static int presses[3], timer_wakes, battery = -1;
 static bool charging;
@@ -100,9 +110,10 @@ static bool StartWifi() {
 static esp_err_t OnHttp(esp_http_client_event_t* e) {
     if (e->event_id == HTTP_EVENT_ON_HEADER) {
         if (!strcasecmp(e->header_key, "x-sleep")) sleep_s = atoi(e->header_value);
+        if (!strcasecmp(e->header_key, "x-items")) strlcpy(items_header, e->header_value, sizeof items_header);
         if (!strcasecmp(e->header_key, "x-screens")) screens = atoi(e->header_value);
     } else if (e->event_id == HTTP_EVENT_ON_DATA) {
-        if (frame_len + e->data_len <= static_cast<int>(sizeof frame)) memcpy(frame + frame_len, e->data, e->data_len);
+        if (frame_len + e->data_len <= rx_size) memcpy(rx + frame_len, e->data, e->data_len);
         frame_len += e->data_len;
     }
     return ESP_OK;
@@ -113,6 +124,7 @@ static bool Fetch(esp_http_client_handle_t h, int n) {
     snprintf(url, sizeof url, "%s/frame?n=%d&bat=%d&chg=%d&ok=%d&up=%d&down=%d&timer=%d", SERVICE_URL, n, battery, charging,
              presses[0], presses[1], presses[2], timer_wakes);
     frame_len = 0;
+    items_header[0] = 0;
     esp_http_client_set_url(h, url);
     const esp_err_t err = esp_http_client_perform(h);
     const int status = esp_http_client_get_status_code(h);
@@ -121,6 +133,14 @@ static bool Fetch(esp_http_client_handle_t h, int n) {
     if (!pages[n]) pages[n] = static_cast<uint8_t*>(malloc(sizeof frame));
     if (!pages[n]) return false;
     memcpy(pages[n], frame, sizeof frame);
+    if (items_header[0]) {
+        item_page = n;
+        item_count = 0;
+        for (char* p = strtok(items_header, ","); p && item_count < 6; p = strtok(nullptr, ",")) {
+            Item& it = items[item_count];
+            if (sscanf(p, "%d-%d-%8[0-9a-f]", &it.top, &it.bottom, it.id) == 3 && it.top >= 0 && it.bottom <= 300) ++item_count;
+        }
+    } else if (item_page == n) item_count = 0;
     return true;
 }
 
@@ -169,39 +189,52 @@ static void ReadBattery() {
     ESP_LOGI(TAG, "battery %d mV = %d%%, charging=%d", v, battery, charging);
 }
 
-// Connects, fetches every page, disconnects. False if it could not get online or miss a page.
+static bool Connect() {
+    xEventGroupClearBits(events, 1);
+    esp_wifi_start();
+    if (!(xEventGroupWaitBits(events, 1, pdFALSE, pdTRUE, pdMS_TO_TICKS(20000)) & 1)) {
+        sta_cfg.sta.channel = 0;
+        sta_cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+        return false;
+    }
+    wifi_ap_record_t ap;
+    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) { sta_cfg.sta.channel = ap.primary; sta_cfg.sta.scan_method = WIFI_FAST_SCAN; }
+    return true;
+}
+
+static void Disconnect() {
+    esp_wifi_stop();
+    esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
+}
+
+static esp_http_client_handle_t NewClient() {
+    esp_http_client_config_t c = {};
+    c.url = SERVICE_URL;
+    c.timeout_ms = 15000;
+    c.crt_bundle_attach = esp_crt_bundle_attach;
+    c.event_handler = OnHttp;
+    c.keep_alive_enable = true;
+    esp_http_client_handle_t h = esp_http_client_init(&c);
+    esp_http_client_set_header(h, "Authorization", "Bearer " API_KEY);
+    return h;
+}
+
+// Connects, fetches every page, disconnects. False if it could not get online or missed a page.
 static bool Refresh(bool* online = nullptr) {
     ReadBattery();
     const int64_t t0 = esp_timer_get_time();
-    xEventGroupClearBits(events, 1);
-    esp_wifi_start();
-    const bool up = xEventGroupWaitBits(events, 1, pdFALSE, pdTRUE, pdMS_TO_TICKS(20000)) & 1;
+    const bool up = Connect();
     if (online) *online = up;
     bool ok = up;
     if (up) {
-        wifi_ap_record_t ap;
-        if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) { sta_cfg.sta.channel = ap.primary; sta_cfg.sta.scan_method = WIFI_FAST_SCAN; }
-        esp_http_client_config_t c = {};
-        c.url = SERVICE_URL;
-        c.timeout_ms = 15000;
-        c.crt_bundle_attach = esp_crt_bundle_attach;
-        c.event_handler = OnHttp;
-        c.keep_alive_enable = true;
-        esp_http_client_handle_t h = esp_http_client_init(&c);
-        esp_http_client_set_header(h, "Authorization", "Bearer " API_KEY);
+        esp_http_client_handle_t h = NewClient();
         for (int n = 0; n < screens && ok; ++n) {
             ok = Fetch(h, n) || Fetch(h, n);
             if (screens < 1 || screens > kMaxPages) screens = 3;
         }
         esp_http_client_cleanup(h);
-    } else {
-        sta_cfg.sta.channel = 0;
-        sta_cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     }
-    if (!in_setup) {
-        esp_wifi_stop();
-        esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
-    }
+    Disconnect();
     static int failures = 0;
     failures = ok ? 0 : failures + 1;
     if (!ok) sleep_s = failures < 4 ? 300 : 3600;
@@ -210,10 +243,44 @@ static bool Refresh(bool* online = nullptr) {
     return ok;
 }
 
+static bool FetchStory(const char* id) {
+    if (!story) story = static_cast<uint8_t*>(malloc(kStoryPages * sizeof frame));
+    if (!story) { ESP_LOGE(TAG, "no memory for story"); return false; }
+    bool ok = false;
+    if (Connect()) {
+        char url[200];
+        snprintf(url, sizeof url, "%s/story?id=%s", SERVICE_URL, id);
+        esp_http_client_handle_t h = NewClient();
+        esp_http_client_set_url(h, url);
+        rx = story;
+        rx_size = kStoryPages * sizeof frame;
+        for (int i = 0; i < 2 && !ok; ++i) {
+            frame_len = 0;
+            ok = esp_http_client_perform(h) == ESP_OK && esp_http_client_get_status_code(h) == 200 &&
+                 frame_len >= static_cast<int>(sizeof frame) && frame_len <= rx_size && frame_len % sizeof frame == 0;
+        }
+        rx = frame;
+        rx_size = sizeof frame;
+        esp_http_client_cleanup(h);
+    }
+    Disconnect();
+    story_pages = ok ? frame_len / static_cast<int>(sizeof frame) : 0;
+    ESP_LOGI(TAG, "story ok=%d pages=%d", ok, story_pages);
+    return ok;
+}
+
+enum Mode { kNormal, kPick, kRead };
+static Mode mode = kNormal;
+static int cursor, story_page;
+
 static void Draw() {
-    if (!pages[page]) return;
-    memcpy(frame, pages[page], sizeof frame);
-    ESP_LOGI(TAG, "display: %s page %d", esp_err_to_name(Show()), page);
+    if (mode == kRead) memcpy(frame, story + story_page * sizeof frame, sizeof frame);
+    else if (pages[page]) memcpy(frame, pages[page], sizeof frame);
+    else return;
+    if (mode == kPick)  // white on black
+        for (int i = items[cursor].top * 50; i < items[cursor].bottom * 50; ++i) frame[i] ^= 0xff;
+    const char* err = esp_err_to_name(Show());
+    ESP_LOGI(TAG, "display: %s %s page %d", err, mode == kRead ? "story" : mode == kPick ? "choose" : "normal", mode == kRead ? story_page : mode == kPick ? cursor : page);
 }
 
 enum Event : uint8_t { kTimer, kRound, kRoundHeld, kPrev, kNext };
@@ -247,8 +314,8 @@ static void ButtonTask(void*) {
     }
 }
 
-static Event WaitEvent() {
-    const int64_t due = esp_timer_get_time() + sleep_s * 1000000LL;
+static Event WaitEvent(int seconds) {
+    const int64_t due = esp_timer_get_time() + seconds * 1000000LL;
     Event e;
     while (true) {
         if (xQueueReceive(queue, &e, pdMS_TO_TICKS(300)) == pdTRUE) return e;
@@ -295,24 +362,35 @@ extern "C" void app_main() {
             esp_wifi_stop();
             sleep_s = 3600;
             xQueueReset(queue);
-            WaitEvent();
+            WaitEvent(sleep_s);
             esp_restart();
         }
-        Event e = WaitEvent();
-        if (e != kTimer) Hold(kLed, 0);  // light on: the press was noticed
-        int step = 0;
-        bool fetch = false;
-        do {
-            if (e == kRoundHeld) setup = true;
-            if (e == kRound) { page = 0; step = 0; fetch = true; }
-            if (e == kPrev) --step;
-            if (e == kNext) ++step;
-            if (e == kTimer) { fetch = true; ++step; }
-        } while (xQueueReceive(queue, &e, pdMS_TO_TICKS(150)) == pdTRUE);  // several quick presses, one redraw
-        if (!setup) {
-            const bool ok = !fetch || Refresh();
-            if (ok || step == 0 || e != kTimer) page = ((page + step) % screens + screens) % screens;
-            if (ok || e != kTimer) Draw();
+        Event e = WaitEvent(mode == kNormal ? sleep_s : 300);
+        if (e == kTimer) {
+            if (mode != kNormal) { mode = kNormal; Draw(); continue; }  // left alone: resume the loop
+            if (Refresh()) { page = (page + 1) % screens; Draw(); }
+            continue;
+        }
+        Hold(kLed, 0);  // light on: the press was noticed
+        if (e == kRoundHeld) {
+            setup = true;
+        } else if (e == kRound) {
+            if (mode == kRead) { mode = kNormal; Draw(); }
+            else if (mode == kPick) { if (FetchStory(items[cursor].id)) { mode = kRead; story_page = 0; Draw(); } }
+            else if (page == item_page && item_count > 0) { mode = kPick; cursor = 0; Draw(); }
+            else { Refresh(); Draw(); }
+        } else {
+            int step = e == kNext ? 1 : -1;
+            // Several quick presses become one redraw.
+            while (xQueuePeek(queue, &e, pdMS_TO_TICKS(150)) == pdTRUE && (e == kPrev || e == kNext)) {
+                xQueueReceive(queue, &e, 0);
+                step += e == kNext ? 1 : -1;
+            }
+            int& at = mode == kRead ? story_page : mode == kPick ? cursor : page;
+            const int count = mode == kRead ? story_pages : mode == kPick ? item_count : screens, before = at;
+            if (mode == kRead) at = at + step < 0 ? 0 : at + step >= count ? count - 1 : at + step;  // stop at both ends
+            else at = ((at + step) % count + count) % count;
+            if (at != before) Draw();
         }
         Hold(kLed, 1);
     }

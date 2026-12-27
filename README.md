@@ -1,10 +1,14 @@
-# Fridge display (ZECTRIX NOTE4)
+# Inkscreen refrigerator memo
+
+A self-hosted memo board for the fridge, on a ZECTRIX NOTE4 e-ink screen. It shows your
+iPhone reminders, the weather and local news, and talks only to your own server.
 
 Loops through to-dos + memo, weather, and local news. The display wakes, fetches the
 pages from our own Cloudflare Worker (`service/`), shows one, and sleeps.
 
-- Round button: fetch the latest and show To do. Hold 5 seconds: Wi-Fi setup.
-- Upper / lower edge button: previous / next page.
+- Upper / lower edge button: previous / next.
+- Round button: on Local news, choose a story, then open it; in a story, go back. On other pages, update now.
+  Hold 5 seconds: Wi-Fi setup.
 - Below 20% the pages show "Battery low"; below 10% it updates hourly.
 - One screen per 15 minutes; hourly between 23:00 and 06:00. Change in `service/wrangler.toml`.
 - Town, timezone and news feed: `service/wrangler.toml`, then `wrangler deploy` in `service/`.
