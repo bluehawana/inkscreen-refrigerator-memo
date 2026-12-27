@@ -7,3 +7,4 @@ sdkconfig.*
 !sdkconfig.defaults
 firmware/src/secrets.h
 firmware/src/setup.bin
+firmware/managed_components/
