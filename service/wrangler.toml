@@ -1,0 +1,17 @@
+name = "fridge-ink"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+[vars]
+PLACE = "Stockholm"
+LATITUDE = "59.33"
+LONGITUDE = "18.07"
+TIMEZONE = "Europe/Stockholm"
+NEWS_FEED = "https://www.svt.se/nyheter/lokalt/stockholm/rss.xml"
+INTERVAL_MINUTES = "15"
+
+[[kv_namespaces]]
+binding = "STORE"
+id = "503283d81db341df89e5dd2f8ffb76ee"

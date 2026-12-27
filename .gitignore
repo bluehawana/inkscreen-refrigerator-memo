@@ -1,0 +1,9 @@
+backup/
+.secrets/
+node_modules/
+.wrangler/
+.pio/
+sdkconfig.*
+!sdkconfig.defaults
+firmware/src/secrets.h
+firmware/src/setup.bin

@@ -1,0 +1,108 @@
+// Wi-Fi setup: the display opens its own password-protected network with a one-page form.
+extern const uint8_t setup_png[] asm("_binary_setup_bin_start");
+static char options[4096];
+static volatile bool saved = false;
+
+static void AddEscaped(char* out, size_t cap, const char* s) {
+    size_t n = strlen(out);
+    for (; *s && n + 7 < cap; ++s) {
+        if (strchr("<>&\"'", *s)) n += snprintf(out + n, cap - n, "&#%d;", *s);
+        else { out[n++] = *s; out[n] = 0; }
+    }
+}
+
+static esp_err_t GetForm(httpd_req_t* r) {
+    httpd_resp_set_type(r, "text/html; charset=utf-8");
+    httpd_resp_sendstr_chunk(r, "<!doctype html><meta name=viewport content='width=device-width'><title>Fridge display</title>"
+        "<style>body{font:18px system-ui;max-width:26em;margin:2em auto;padding:0 1em}input,select,button{font:inherit;width:100%;padding:.6em;margin:.3em 0 1.2em;box-sizing:border-box}</style>"
+        "<h2>Fridge display Wi-Fi</h2><form method=post action=/save><label>Network<select name=s>");
+    if (options[0]) httpd_resp_sendstr_chunk(r, options);
+    httpd_resp_sendstr_chunk(r, "</select></label><label>Or type its name<input name=t maxlength=32 autocapitalize=none autocorrect=off></label>"
+        "<label>Password<input name=p type=password maxlength=63></label><button>Connect</button></form>");
+    return httpd_resp_sendstr_chunk(r, nullptr);
+}
+
+static void Field(const char* body, char key, char* out, size_t cap) {
+    const char* p = body;
+    out[0] = 0;
+    while (p && !(p[0] == key && p[1] == '=')) { p = strchr(p, '&'); if (p) ++p; }
+    if (!p) return;
+    size_t n = 0;
+    for (p += 2; *p && *p != '&' && n + 1 < cap; ++p) {
+        if (*p == '+') out[n++] = ' ';
+        else if (*p == '%' && p[1] && p[2]) { const char h[3] = {p[1], p[2], 0}; out[n++] = static_cast<char>(strtol(h, nullptr, 16)); p += 2; }
+        else out[n++] = *p;
+    }
+    out[n] = 0;
+}
+
+static esp_err_t PostSave(httpd_req_t* r) {
+    char body[600] = {}, ssid[33], typed[33], pass[65];
+    if (r->content_len >= sizeof body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Too long");
+    for (size_t got = 0; got < r->content_len;) {
+        const int n = httpd_req_recv(r, body + got, r->content_len - got);
+        if (n <= 0) return ESP_FAIL;
+        got += n;
+    }
+    Field(body, 's', ssid, sizeof ssid); Field(body, 't', typed, sizeof typed); Field(body, 'p', pass, sizeof pass);
+    const char* name = typed[0] ? typed : ssid;
+    nvs_handle_t h;
+    esp_err_t err = name[0] ? nvs_open("fridge", NVS_READWRITE, &h) : ESP_ERR_INVALID_ARG;
+    if (err == ESP_OK) {
+        err = nvs_set_str(h, "ssid", name);
+        if (err == ESP_OK) err = nvs_set_str(h, "password", pass);
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+    }
+    ESP_LOGI(TAG, "wifi details saved: %s", esp_err_to_name(err));
+    if (err != ESP_OK) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Could not save. Go back and try again.");
+    httpd_resp_set_type(r, "text/html; charset=utf-8");
+    httpd_resp_sendstr(r, "<meta name=viewport content='width=device-width'><body style='font:18px system-ui;margin:2em'><h2>Saved</h2>The display is connecting. If the setup picture comes back, check the password and try again.");
+    saved = true;
+    return ESP_OK;
+}
+
+// Returns only when nobody finished setup in time.
+static void Setup() {
+    in_setup = true;
+    esp_wifi_disconnect();
+    if (!wifi_ready) InitWifi();
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
+    esp_netif_create_default_wifi_ap();
+    wifi_config_t ap = {};
+    strcpy(reinterpret_cast<char*>(ap.ap.ssid), "Fridge-Setup");
+    strcpy(reinterpret_cast<char*>(ap.ap.password), SETUP_PASS);
+    ap.ap.max_connection = 2;
+    ap.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
+    esp_wifi_start();
+    vTaskDelay(pdMS_TO_TICKS(500));
+    const esp_err_t scan = esp_wifi_scan_start(nullptr, true);
+    uint16_t n = 20;
+    static wifi_ap_record_t found[20];
+    if (esp_wifi_scan_get_ap_records(&n, found) != ESP_OK) n = 0;
+    bool seen = false;
+    for (int i = 0; i < n; ++i) {
+        const char* s = reinterpret_cast<const char*>(found[i].ssid);
+        if (wanted[0] && !strcmp(s, wanted)) seen = true;
+        bool dup = !s[0];
+        for (int j = 0; j < i; ++j) dup |= !strcmp(s, reinterpret_cast<const char*>(found[j].ssid));
+        if (dup || strlen(options) > sizeof options - 300) continue;
+        strcat(options, "<option>"); AddEscaped(options, sizeof options - 12, s); strcat(options, "</option>");
+    }
+    ESP_LOGI(TAG, "scan %s: %d networks, stored network visible: %d", esp_err_to_name(scan), n, seen);
+    httpd_handle_t srv = nullptr;
+    httpd_config_t hc = HTTPD_DEFAULT_CONFIG();
+    hc.stack_size = 8192;
+    ESP_ERROR_CHECK(httpd_start(&srv, &hc));
+    httpd_uri_t form = {}, save = {};
+    form.uri = "/"; form.method = HTTP_GET; form.handler = GetForm;
+    save.uri = "/save"; save.method = HTTP_POST; save.handler = PostSave;
+    httpd_register_uri_handler(srv, &form);
+    httpd_register_uri_handler(srv, &save);
+    memcpy(frame, setup_png, sizeof frame);
+    ESP_LOGI(TAG, "setup screen: %s", esp_err_to_name(Show()));
+    for (int s = 0; !saved && (s < 900 || usb_serial_jtag_is_connected()); ++s) vTaskDelay(pdMS_TO_TICKS(1000));
+    if (saved) { vTaskDelay(pdMS_TO_TICKS(1500)); esp_restart(); }
+    httpd_stop(srv);
+}

@@ -1,0 +1,2 @@
+idf_component_register(SRCS "main.cc" INCLUDE_DIRS "." EMBED_FILES "setup.bin"
+    REQUIRES zectrix_epd nvs_flash esp_wifi esp_event esp_netif esp_http_client esp_http_server mbedtls esp_driver_gpio esp_driver_usb_serial_jtag esp_timer)
