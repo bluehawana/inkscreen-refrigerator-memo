@@ -27,8 +27,16 @@ export default {
     const url = new URL(req.url);
     if (!(await allowed(req, env))) return new Response('Unauthorized\n', { status: 401 });
     if (req.method === 'POST' && (url.pathname === '/todos' || url.pathname === '/memo')) {
-      const text = await req.text();
+      let text = await req.text();
       if (text.length > 10000) return new Response('Too long\n', { status: 413 });
+      if ((req.headers.get('content-type') || '').includes('json')) { // from the iPhone shortcut: { "text": "one\ntwo" }
+        try { text = String(JSON.parse(text).text ?? ''); } catch { return new Response('Bad JSON\n', { status: 400 }); }
+        if (url.pathname === '/todos') {
+          const isMemo = /^(memo|备忘)\s*[:：]\s*/i, all = lines(text), memo = all.filter((l) => isMemo.test(l)).map((l) => l.replace(isMemo, '')), todos = all.filter((l) => !isMemo.test(l));
+          await Promise.all([env.STORE.put('todos', JSON.stringify(todos)), env.STORE.put('memo', memo.join(' '))]);
+          return new Response(`Fridge updated: ${todos.length} to-do(s), ${memo.length} memo(s)\n`);
+        }
+      }
       const items = lines(text);
       await env.STORE.put(url.pathname.slice(1), url.pathname === '/todos' ? JSON.stringify(items) : items.join(' '));
       return new Response(`Saved ${items.length} line(s)\n`);

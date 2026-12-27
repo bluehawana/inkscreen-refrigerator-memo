@@ -20,7 +20,8 @@ Only for the black-and-white NOTE4, not the four-colour NOTE4C.
 
 ## Send lists to it
 `POST /todos` replaces the to-do list (plain text, one per line). `POST /memo` replaces the memo.
-Both need the header `Authorization: Bearer <key>`; the key is in `.secrets/api_key`.
+The iPhone shortcut posts JSON (`{"text": "one\ntwo"}`) to `/todos`; lines starting with `Memo:` or `备忘：` become the memo.
+All need the header `Authorization: Bearer <key>`; the key is in `.secrets/api_key`.
 
 ## Build and flash (from `firmware/`)
     pio run
@@ -32,4 +33,4 @@ If the port is missing because the device sleeps: hold OK, press the recessed RE
 `backup/` contains the Wi-Fi password and `.secrets/` the service key. Do not share either.
 
 Display driver: itopinion/zectrix-note4-epd-demo (MIT). Waveform header: shantanugoel/hearth (MIT).
-Font: Atkinson Hyperlegible (OFL 1.1). See `licenses/`.
+Fonts: Atkinson Hyperlegible and Noto Sans SC (OFL 1.1). See `licenses/`.
