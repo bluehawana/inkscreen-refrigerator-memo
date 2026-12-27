@@ -31,15 +31,50 @@ export function articleText(html) {
   const start = html.indexOf('<article'), body = html.slice(Math.max(0, start)), end = body.search(/class="[^"]*(ArticleFooter|TagPills|TransparencyBox|RelatedLinks)/);
   return [...(end > 0 ? body.slice(0, end) : body).matchAll(/<p>([\s\S]*?)<\/p>/g)].map((m) => plain(m[1])).filter(Boolean);
 }
-async function story(env, id) {
+async function loadStory(env, id) {
   const it = (await news(env)).find((x) => x.id === id);
-  if (!it) return storyPages('Story no longer available', ['Go back and choose another one.']);
+  if (!it) return null;
   let text = [];
   try {
     const u = new URL(it.link);
     if (u.protocol === 'https:' && u.host === new URL(env.NEWS_FEED).host) text = articleText(await (await src(u.href, 900)).text());
   } catch (e) { console.error('story', e.message); }
-  return storyPages(it.title, text.length ? text : [it.desc, 'The full text could not be loaded.'].filter(Boolean));
+  return { title: it.title, desc: it.desc, text };
+}
+async function story(env, id) {
+  const s = await loadStory(env, id);
+  if (!s) return storyPages('Story no longer available', ['Go back and choose another one.']);
+  return storyPages(s.title, s.text.length ? s.text : [s.desc, 'The full text could not be loaded.'].filter(Boolean), !!env.GOOGLE_TTS_KEY);
+}
+// Splits a story into pieces of whole sentences. The first is short so that speech starts quickly.
+export function speechParts(texts, first = 250, rest = 900) {
+  const parts = ['']; 
+  for (const p of texts) for (const s of p.match(/[^.!?]+[.!?]*["”’)]*\s*|[.!?]+/g) || []) for (let i = 0; i < s.length; i += rest) {
+    const piece = s.slice(i, i + rest), limit = parts.length === 1 ? first : rest;
+    if (parts.at(-1) && parts.at(-1).length + piece.length > limit) parts.push(piece.trim() + ' ');
+    else parts[parts.length - 1] += piece.trim() + ' ';
+  }
+  return parts.map((x) => x.trim()).filter(Boolean).slice(0, 12);
+}
+export function wavData(b) { // the sound itself, without the WAV header
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (b.length < 12 || v.getUint32(0) !== 0x52494646) return b;
+  for (let i = 12; i + 8 <= b.length;) { const n = v.getUint32(i + 4, true); if (v.getUint32(i) === 0x64617461) return b.subarray(i + 8, Math.min(b.length, i + 8 + n)); i += 8 + n + (n & 1); }
+  return b.subarray(0, 0);
+}
+async function speech(env, id, part) {
+  if (!env.GOOGLE_TTS_KEY) return new Response('Speech is not set up\n', { status: 503 });
+  const s = await loadStory(env, id);
+  if (!s) return new Response('No such story\n', { status: 404 });
+  const end = (t) => (/[.!?]["”’)]*$/.test(t) ? t : t + '.'), parts = speechParts([s.title, ...(s.text.length ? s.text : [s.desc])].filter(Boolean).map(end));
+  if (!(part >= 0 && part < parts.length)) return new Response('No such part\n', { status: 404 });
+  const r = await fetch('https://texttospeech.googleapis.com/v1/text:synthesize', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GOOGLE_TTS_KEY }, signal: AbortSignal.timeout(25000),
+    body: JSON.stringify({ input: { text: parts[part] }, voice: { languageCode: env.VOICE.slice(0, 5), name: env.VOICE }, audioConfig: { audioEncoding: 'MULAW', sampleRateHertz: 16000 } }),
+  }).catch((e) => ({ ok: false, status: 0, text: async () => e.message }));
+  if (!r.ok) { console.error('speech', r.status, (await r.text()).slice(0, 400)); return new Response('Speech provider failed\n', { status: 502 }); }
+  const { audioContent } = await r.json(), raw = Uint8Array.fromBase64 ? Uint8Array.fromBase64(audioContent) : Uint8Array.from(atob(audioContent), (c) => c.charCodeAt(0));
+  return new Response(wavData(raw), { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-parts': String(parts.length) } });
 }
 export const lines = (t) => t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 100);
 function sleepSeconds(env) { // quiet at night, otherwise one screen per interval
@@ -65,6 +100,7 @@ export default {
       await env.STORE.put(url.pathname.slice(1), url.pathname === '/todos' ? JSON.stringify(items) : items.join(' '));
       return new Response(`Saved ${items.length} line(s)\n`);
     }
+    if (req.method === 'GET' && url.pathname === '/speech') return speech(env, url.searchParams.get('id'), Number(url.searchParams.get('part') ?? 0));
     if (req.method === 'GET' && url.pathname === '/story') {
       const pages = await story(env, url.searchParams.get('id')), out = new Uint8Array(pages.length * 15000);
       pages.forEach((p, k) => out.set(p.buf, k * 15000));

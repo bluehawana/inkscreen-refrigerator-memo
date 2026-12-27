@@ -11,6 +11,7 @@ LONGITUDE = "11.97"
 TIMEZONE = "Europe/Stockholm"
 NEWS_FEED = "https://www.svt.se/nyheter/lokalt/vast/rss.xml"
 INTERVAL_MINUTES = "15"
+VOICE = "sv-SE-Chirp3-HD-Aoede"
 
 [[kv_namespaces]]
 binding = "STORE"

@@ -8,7 +8,7 @@ pages from our own Cloudflare Worker (`service/`), shows one, and sleeps.
 
 - Upper / lower edge button: previous / next.
 - Round button: on Local news, choose a story, then open it; in a story, go back. On other pages, update now.
-  Hold 5 seconds: Wi-Fi setup.
+  Hold 1 second in a story: read it aloud (any button stops). Hold 5 seconds: Wi-Fi setup.
 - Below 20% the pages show "Battery low"; below 10% it updates hourly.
 - One screen per 15 minutes; hourly between 23:00 and 06:00. Change in `service/wrangler.toml`.
 - Town, timezone and news feed: `service/wrangler.toml`, then `wrangler deploy` in `service/`.
@@ -23,6 +23,10 @@ pages from our own Cloudflare Worker (`service/`), shows one, and sleeps.
    For the first flash also write `0xd000 .pio/build/note4/ota_data_initial.bin`.
 
 Only for the black-and-white NOTE4, not the four-colour NOTE4C.
+
+## Reading aloud (optional)
+Create a Google Cloud API key restricted to the Cloud Text-to-Speech API, then in `service/`:
+`wrangler secret put GOOGLE_TTS_KEY`. Choose the voice with `VOICE` in `wrangler.toml`. Only news text is sent to Google.
 
 ## Send lists to it
 `POST /todos` replaces the to-do list (plain text, one per line). `POST /memo` replaces the memo.

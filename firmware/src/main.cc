@@ -1,13 +1,20 @@
 // Fridge display: fetch ready-made pages from our own service, show them in turn, sleep in between.
+#include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 #include "driver/gpio.h"
+#include "driver/i2c_master.h"
+#include "driver/i2s_std.h"
 #include "driver/usb_serial_jtag.h"
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_adc/adc_oneshot.h"
+#include "esp_codec_dev.h"
+#include "esp_codec_dev_defaults.h"
 #include "esp_crt_bundle.h"
 #include "esp_event.h"
+#include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -207,12 +214,12 @@ static void Disconnect() {
     esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
 }
 
-static esp_http_client_handle_t NewClient() {
+static esp_http_client_handle_t NewClient(http_event_handle_cb handler = OnHttp) {
     esp_http_client_config_t c = {};
     c.url = SERVICE_URL;
-    c.timeout_ms = 15000;
+    c.timeout_ms = 28000;
     c.crt_bundle_attach = esp_crt_bundle_attach;
-    c.event_handler = OnHttp;
+    c.event_handler = handler;
     c.keep_alive_enable = true;
     esp_http_client_handle_t h = esp_http_client_init(&c);
     esp_http_client_set_header(h, "Authorization", "Bearer " API_KEY);
@@ -283,7 +290,7 @@ static void Draw() {
     ESP_LOGI(TAG, "display: %s %s page %d", err, mode == kRead ? "story" : mode == kPick ? "choose" : "normal", mode == kRead ? story_page : mode == kPick ? cursor : page);
 }
 
-enum Event : uint8_t { kTimer, kRound, kRoundHeld, kPrev, kNext };
+enum Event : uint8_t { kTimer, kRound, kRoundLong, kRoundHeld, kPrev, kNext };
 static QueueHandle_t queue;
 
 static bool AnyButtonDown() {
@@ -302,7 +309,8 @@ static void ButtonTask(void*) {
             if (down) {
                 if (low[i] < 1000) ++low[i];
                 if (low[i] == 2) { ++presses[i]; ESP_LOGI(TAG, "button %s", i == 0 ? "round" : i == 1 ? "upper edge" : "lower edge"); if (i) e = i == 1 ? kPrev : kNext; }
-                if (i == 0 && low[i] == 500) { e = kRoundHeld; held = true; }
+                if (i == 0 && low[i] == 100) { e = kRoundLong; held = true; }
+                if (i == 0 && low[i] == 500) e = kRoundHeld;
             } else {
                 if (i == 0 && low[i] >= 2 && !held) e = kRound;
                 if (i == 0) held = false;
@@ -331,6 +339,8 @@ static Event WaitEvent(int seconds) {
         for (gpio_num_t b : kButtons) gpio_wakeup_disable(b);
     }
 }
+
+#include "speech.inc"
 
 extern "C" void app_main() {
     gpio_deep_sleep_hold_dis();
@@ -374,6 +384,9 @@ extern "C" void app_main() {
         Hold(kLed, 0);  // light on: the press was noticed
         if (e == kRoundHeld) {
             setup = true;
+        } else if (e == kRoundLong) {
+            if (mode == kRead && !Speak(items[cursor].id))
+                for (int i = 0; i < 6; ++i) { Hold(kLed, i % 2 ? 0 : 1); vTaskDelay(pdMS_TO_TICKS(150)); }  // could not speak
         } else if (e == kRound) {
             if (mode == kRead) { mode = kNormal; Draw(); }
             else if (mode == kPick) { if (FetchStory(items[cursor].id)) { mode = kRead; story_page = 0; Draw(); } }

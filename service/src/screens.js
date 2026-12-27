@@ -74,7 +74,7 @@ export function newsScreen(items, env, i, n) {
   }
   return c;
 }
-export function storyPages(title, paragraphs, max = 10) {
+export function storyPages(title, paragraphs, voice = false, max = 10) {
   const m = new Canvas(), rows = m.wrap(title, 'b22', W - 24, 5).map((t) => ({ t, f: 'b22', h: 26 }));
   rows.push({ h: 8 });
   for (const p of paragraphs) { for (const t of m.wrap(p, 'r20', W - 24, Infinity)) rows.push({ t, f: 'r20', h: 24 }); rows.push({ h: 9 }); }
@@ -91,8 +91,8 @@ export function storyPages(title, paragraphs, max = 10) {
     c.rect(0, 0, W, 36); c.text('Local news', 12, 26, 'b22', { black: false });
     c.text(`${k + 1} / ${pages.length}`, W - 12, 25, 'r20', { black: false, align: 'right' });
     for (const r of rs) if (r.t) c.text(r.t, 12, 62 + r.y, r.f);
-    c.text(cut && k === max - 1 ? 'Continues on svt.se' : pages.length > 1 ? 'Side buttons: turn page' : '', 12, 293, 'r16');
-    c.text('Round: back', W - 12, 293, 'r16', { align: 'right' });
+    c.text(cut && k === max - 1 ? 'Continues on svt.se' : pages.length > 1 ? 'Sides: turn page' : '', 12, 293, 'r16');
+    c.text(voice ? 'Round: back, hold: listen' : 'Round: back', W - 12, 293, 'r16', { align: 'right' });
     return c;
   });
 }
