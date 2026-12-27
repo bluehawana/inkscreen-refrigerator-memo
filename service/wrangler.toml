@@ -5,11 +5,11 @@ workers_dev = true
 preview_urls = false
 
 [vars]
-PLACE = "Stockholm"
-LATITUDE = "59.33"
-LONGITUDE = "18.07"
+PLACE = "Gothenburg"
+LATITUDE = "57.71"
+LONGITUDE = "11.97"
 TIMEZONE = "Europe/Stockholm"
-NEWS_FEED = "https://www.svt.se/nyheter/lokalt/stockholm/rss.xml"
+NEWS_FEED = "https://www.svt.se/nyheter/lokalt/vast/rss.xml"
 INTERVAL_MINUTES = "15"
 
 [[kv_namespaces]]

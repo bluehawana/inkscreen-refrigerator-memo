@@ -43,11 +43,13 @@ export default {
     }
     if (req.method === 'GET' && url.pathname === '/frame') {
       const i = (Math.abs(parseInt(url.searchParams.get('n'), 10)) || 0) % SCREENS;
+      const bat = url.searchParams.get('bat'), charging = url.searchParams.get('chg') === '1';
+      const battery = /^\d{1,3}$/.test(bat || '') && !charging ? Math.min(100, +bat) : undefined, view = { ...env, battery };
       let c;
-      if (i === 0) { const [t, memo] = await Promise.all([env.STORE.get('todos', 'json'), env.STORE.get('memo')]); c = listScreen({ todos: t || [], memo: memo || '' }, env, i, SCREENS); }
-      else if (i === 1) c = weatherScreen(await weather(env), env, i, SCREENS);
-      else c = newsScreen(await news(env), env, i, SCREENS);
-      return new Response(c.buf, { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-screens': String(SCREENS), 'x-sleep': String(sleepSeconds(env)) } });
+      if (i === 0) { const [t, memo] = await Promise.all([env.STORE.get('todos', 'json'), env.STORE.get('memo')]); c = listScreen({ todos: t || [], memo: memo || '' }, view, i, SCREENS); }
+      else if (i === 1) c = weatherScreen(await weather(env), view, i, SCREENS);
+      else c = newsScreen(await news(env), view, i, SCREENS);
+      return new Response(c.buf, { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-screens': String(SCREENS), 'x-sleep': String(battery <= 10 ? 3600 : sleepSeconds(env)) } });
     }
     return new Response('Not found\n', { status: 404 });
   },

@@ -6,6 +6,10 @@ function frame(title, env, i, n) {
   c.text(title, 12, 26, 'b22', { black: false });
   c.text(fmt(env.TIMEZONE, { weekday: 'short', day: 'numeric', month: 'short' }), W - 12, 25, 'r20', { black: false, align: 'right' });
   for (let k = 0; k < n; k++) { const x = 16 + k * 16; c.disc(x, 288, 4); if (k !== i) c.disc(x, 288, 2, false); }
+  if (env.battery !== undefined && env.battery <= 20) {
+    const t = `Battery low ${env.battery}%`, w = c.width(t, 'b16') + 16;
+    c.rect(76, 277, w, 22); c.text(t, 84, 293, 'b16', { black: false });
+  }
   c.text('Updated ' + fmt(env.TIMEZONE, { hour: '2-digit', minute: '2-digit' }), W - 12, 293, 'r16', { align: 'right' });
   return c;
 }

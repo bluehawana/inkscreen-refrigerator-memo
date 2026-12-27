@@ -1,12 +1,14 @@
 # Fridge display (ZECTRIX NOTE4)
 
-Loops through to-dos + memo, weather, and local news. The display wakes, fetches one
-picture from our own Cloudflare Worker (`service/`), shows it, and sleeps.
+Loops through to-dos + memo, weather, and local news. The display wakes, fetches the
+pages from our own Cloudflare Worker (`service/`), shows one, and sleeps.
 
-- Buttons: OK = next screen, DOWN = previous screen.
+- Round button: fetch the latest and show To do. Hold 5 seconds: Wi-Fi setup.
+- Upper / lower edge button: previous / next page.
+- Below 20% the pages show "Battery low"; below 10% it updates hourly.
 - One screen per 15 minutes; hourly between 23:00 and 06:00. Change in `service/wrangler.toml`.
 - Town, timezone and news feed: `service/wrangler.toml`, then `wrangler deploy` in `service/`.
-- Wi-Fi: if it cannot connect after power-on or a button press, it shows QR codes for setting up Wi-Fi from a phone.
+- Wi-Fi: if it cannot connect after power-on, it shows QR codes for setting up Wi-Fi from a phone.
 
 ## First-time setup
 1. In `service/`: `wrangler kv namespace create fridge-ink-store`, put its id in `wrangler.toml`, then
